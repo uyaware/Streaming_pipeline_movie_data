@@ -1,0 +1,141 @@
+version: '3.8'
+
+services:
+  # 1. POSTGRESQL 16 (Không đổi)
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. AIRFLOW INIT (BUILD TÙY CHỈNH)
+  airflow-init:
+    build: . # <--- Bắt đầu Build từ Dockerfile
+    image: data-airflow:custom # <--- Đặt tên cho Image đã Build
+    container_name: airflow-init
+    command: bash -c "exec airflow db migrate && airflow users create --username tranuy --password tranuy --firstname Tran --lastname Uy --role Admin --email tranuyqhc1@gmail.com"
+    environment:
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW_UID: 50000
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # 3. AIRFLOW WEBSERVER (SỬ DỤNG IMAGE ĐÃ BUILD)
+  airflow-webserver:
+    build: .
+    image: data-airflow:custom
+    container_name: airflow-webserver
+    restart: always
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      broker:
+        condition: service_started
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY:-default_secret_key_123456789}
+      AIRFLOW_UID: 50000
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./data:/opt/airflow/data
+      - ./scripts:/opt/airflow/scripts
+    ports:
+      - "8080:8080"
+    command: webserver # <--- Chỉ cần chạy webserver (vì thư viện đã có sẵn)
+
+  # 4. AIRFLOW SCHEDULER (SỬ DỤNG IMAGE ĐÃ BUILD)
+  airflow-scheduler:
+    build: .
+    image: data-airflow:custom
+    container_name: airflow-scheduler
+    restart: always
+    depends_on:
+      airflow-webserver:
+        condition: service_started
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY:-default_secret_key_123456789}
+      AIRFLOW_UID: 50000
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./data:/opt/airflow/data
+      - ./scripts:/opt/airflow/scripts
+    command: scheduler # <--- Chỉ cần chạy scheduler
+
+  # 5. APACHE KAFKA (Không đổi)
+  broker:
+    image: confluentinc/cp-kafka:8.1.0 
+    hostname: broker
+    container_name: broker
+    ports:
+      - 9092:9092
+    volumes:
+      - kafka_data:/tmp/kraft-storage
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_NODE_ID: 1
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker:29093
+      KAFKA_LISTENERS: PLAINTEXT://broker:29092,CONTROLLER://broker:29093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LOG_DIRS: /tmp/kraft-storage
+      CLUSTER_ID: $$(/usr/bin/kafka-storage-utility generate-uuid)
+      
+    command: >
+      bash -c "
+        if [ ! -f /tmp/kraft-storage/meta.properties ]; then
+          /usr/bin/kafka-storage format --ignore-formatted -t $${CLUSTER_ID} -c /etc/kafka/kafka.properties
+        fi;
+        /etc/confluent/docker/run"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "29092"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 6. APACHE SPARK MASTER (Không đổi)
+  spark-master:
+    image: apache/spark:3.5.0
+    container_name: spark-master
+    hostname: spark-master
+    command: bash -c "/opt/spark/bin/spark-class org.apache.spark.deploy.master.Master -h spark-master"
+    ports:
+      - '8081:8080'
+      - '7077:7077'
+
+  # 7. APACHE SPARK WORKER (Không đổi)
+  spark-worker:
+    image: apache/spark:3.5.0
+    container_name: spark-worker
+    environment:
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 2g
+    depends_on:
+      - spark-master
+    command: bash -c "/opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077"
+    restart: always
+
+volumes:
+  postgres_db:
+  kafka_data:
