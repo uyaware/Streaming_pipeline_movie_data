@@ -28,8 +28,7 @@ services:
     container_name: airflow-init
     user: root
     command: >
-      bash -c "airflow db migrate &&
-               airflow users create --username tranuy --password tranuy --firstname Tran --lastname Uy --role Admin --email tranuyqhc1@gmail.com"
+      bash -c "airflow db migrate"
     environment:
       AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
       AIRFLOW_UID: 50000

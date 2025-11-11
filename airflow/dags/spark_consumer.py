@@ -77,7 +77,7 @@ def main():
     )
 
     def write_ratings_batch(batch_df, epoch_id):
-        log.info(f"💾 Ghi batch {epoch_id} vào bảng {POSTGRES_TABLE_RATINGS}...")
+        log.info(f"Ghi batch {epoch_id} vào bảng {POSTGRES_TABLE_RATINGS}...")
         (
             batch_df.write
             .format("jdbc")
@@ -89,7 +89,7 @@ def main():
             .mode("append")
             .save()
         )
-        log.info(f"✅ Batch {epoch_id} ghi thành công.")
+        log.info(f"Batch {epoch_id} ghi thành công.")
 
     log.info(f" Lắng nghe topic: {TAGS_TOPIC}")
 
